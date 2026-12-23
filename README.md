@@ -4,6 +4,15 @@ A terminal multiplexer for weather. Each pane is a live, animated window onto a
 different city, with the sun and moon at their actual position in that city's
 sky and the moon in its actual phase.
 
+![Four wmux panes showing a thunderstorm, a clear night, snow and fog](assets/weather.gif)
+
+Move every pane through the forecast at once, or press `p` to play it as a
+time-lapse:
+
+![Time-lapse of 24 hours in Reykjavik, Nairobi, Tokyo and New York](assets/timelapse.gif)
+
+The first recording uses `--demo` weather; the second uses a live forecast.
+
 ## Run
 
 Requires Go and a truecolor terminal.
