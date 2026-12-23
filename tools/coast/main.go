@@ -1,4 +1,4 @@
-// Command coast rebuilds coast.bin.gz, the map outlines embedded in wmux, from
+// Command coast rebuilds coast.bin.gz, the map outlines embedded in skymux, from
 // Natural Earth 1:50m vectors (public domain). Run it from the repository root:
 //
 //	go run ./tools/coast

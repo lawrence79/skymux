@@ -1,9 +1,9 @@
-# wmux
+# skymux
 
 A terminal multiplexer for weather. Each pane is a live window onto a different
 city, with the sun and moon at their actual position in that city's sky.
 
-![Four wmux panes showing a thunderstorm, a clear night, snow and fog](assets/weather.gif)
+![Four skymux panes showing a thunderstorm, a clear night, snow and fog](assets/weather.gif)
 
 Someone is at a desk in front of each window. The light on their face is the
 forecast:
@@ -15,7 +15,7 @@ forecast:
 | Red | Severe weather within 12 hours: thunderstorms, heavy rain or snow, freezing rain, damaging wind |
 
 The headline says the same thing in words, such as `rain in 3h`. These signals
-come from wmux's own thresholds. They are not official warnings, so do not rely
+come from skymux's own thresholds. They are not official warnings, so do not rely
 on them for safety.
 
 Larger panes show more. Zoom one with `z` in a window of at least 100x31 to add
@@ -35,10 +35,10 @@ The first recording uses `--demo` weather; the second uses a live forecast.
 Requires Go and a truecolor terminal.
 
 ```sh
-go build -o wmux .
-./wmux                              # restore the last session
-./wmux Tokyo "Paris, Texas" Oslo    # open these cities, without saving
-./wmux --demo                       # made-up weather, no network
+go build -o skymux .
+./skymux                              # restore the last session
+./skymux Tokyo "Paris, Texas" Oslo    # open these cities, without saving
+./skymux --demo                       # made-up weather, no network
 ```
 
 Flags: `--units f|c`, `--calm` (no lightning flashes or
@@ -64,7 +64,7 @@ screen pulse), `--snapshot 120x40`
 | `r` | Refresh |
 | `q` | Quit |
 
-The `ctrl+b` prefix is optional: wmux ignores it, so tmux habits work.
+The `ctrl+b` prefix is optional: skymux ignores it, so tmux habits work.
 
 To pick between cities with the same name, add a state, province or country:
 `Portland, Maine`. Spell state names out.
@@ -72,7 +72,7 @@ To pick between cities with the same name, add a state, province or country:
 ## Data
 
 Forecasts and city search come from [Open-Meteo](https://open-meteo.com), which
-needs no API key. wmux sends it only the cities you open or search for; it does
+needs no API key. skymux sends it only the cities you open or search for; it does
 not detect your location. Forecasts refresh every 15 minutes and cover the last
 24 hours through the next 72. The map is a model forecast, not radar. It
 loads only for the focused pane, at most four a minute, and refreshes every 30
@@ -83,7 +83,7 @@ Weather data is by Open-Meteo.com, licensed under
 for non-commercial use. Map outlines are from
 [Natural Earth](https://www.naturalearthdata.com), in the public domain.
 
-The layout is saved in `wmux/session.json` in your user configuration
+The layout is saved in `skymux/session.json` in your user configuration
 directory (`~/Library/Application Support` on macOS).
 
 ## Code

@@ -501,7 +501,7 @@ func (m *model) drawStatus(c *Canvas, now time.Time) {
 	end := m.w - len([]rune(right))
 	c.print(end, y, right, ink, true, 0)
 
-	x := c.print(0, y, " [wmux] ", ink, true, 0)
+	x := c.print(0, y, " [skymux] ", ink, true, 0)
 	if m.notice != "" {
 		c.print(x, y, m.notice, ink, true, 0)
 		return
@@ -523,7 +523,7 @@ func (m *model) drawStatus(c *Canvas, now time.Time) {
 
 func (m *model) drawHelp(c *Canvas) {
 	lines := []string{
-		"wmux: a multiplexer for weather",
+		"skymux: a multiplexer for weather",
 		"",
 		"%  |      split right",
 		`"  -      split down`,

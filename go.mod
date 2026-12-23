@@ -1,4 +1,4 @@
-module wmux
+module skymux
 
 go 1.27.5
 

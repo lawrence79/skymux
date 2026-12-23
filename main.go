@@ -1,4 +1,4 @@
-// Command wmux is a terminal multiplexer for weather: every pane is a live,
+// Command skymux is a terminal multiplexer for weather: every pane is a live,
 // animated window onto a different city.
 package main
 
@@ -18,13 +18,13 @@ func main() {
 	calm := flag.Bool("calm", false, "disable lightning flashes and the screen pulse")
 	snapshot := flag.String("snapshot", "", "print one frame at `WxH` and exit")
 	flag.Usage = func() {
-		fmt.Fprintf(os.Stderr, "usage: wmux [flags] [city ...]\n\nWith no cities, wmux restores the last session.\n\n")
+		fmt.Fprintf(os.Stderr, "usage: skymux [flags] [city ...]\n\nWith no cities, skymux restores the last session.\n\n")
 		flag.PrintDefaults()
 	}
 	flag.Parse()
 
 	if err := run(*demo, *units, *calm, *snapshot, flag.Args()); err != nil {
-		fmt.Fprintln(os.Stderr, "wmux:", err)
+		fmt.Fprintln(os.Stderr, "skymux:", err)
 		os.Exit(1)
 	}
 }

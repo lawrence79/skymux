@@ -275,7 +275,7 @@ func skyFor(code int) Sky {
 	return Sky{Label: fmt.Sprintf("Code %d", code)}
 }
 
-// demoSource invents weather so wmux can run offline.
+// demoSource invents weather so skymux can run offline.
 type demoSource struct{}
 
 var demoPlaces = []Place{
