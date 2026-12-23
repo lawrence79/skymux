@@ -134,7 +134,9 @@ func (s *Scene) draw(w, h int) *Canvas {
 		}
 	}
 	s.drawPrecip(c, sky, drift, day, seed)
-	s.drawText(c, sky)
+	out := outlook(s.Forecast, s.Cond, s.When)
+	s.drawRoom(c, out.Level, seed)
+	s.drawText(c, sky, out)
 	return c
 }
 
@@ -323,7 +325,7 @@ func (s *Scene) temp(c float64) string {
 
 var compass = []string{"N", "NE", "E", "SE", "S", "SW", "W", "NW"}
 
-func (s *Scene) drawText(c *Canvas, sky Sky) {
+func (s *Scene) drawText(c *Canvas, sky Sky, out Outlook) {
 	const shade = 0.4
 	speed, unit := s.Cond.Wind, "km/h"
 	if s.Fahrenheit {
@@ -336,31 +338,68 @@ func (s *Scene) drawText(c *Canvas, sky Sky) {
 		c.print(x, 0, s.Place.Region+" ", dim, false, shade)
 	}
 	c.print(1, 1, fmt.Sprintf(" %s  %s ", s.temp(s.Cond.Temp), sky.Label), white, false, shade)
-	if c.H >= 7 {
-		c.print(1, 2, s.When.In(s.Forecast.Zone).Format(" Mon 15:04 "), dim, false, shade)
+	c.print(1, 2, " "+out.Headline+" ", out.Level.light(), true, shade+0.15)
+	if c.H >= 8 {
+		c.print(1, 3, s.When.In(s.Forecast.Zone).Format(" Mon 15:04 "), dim, false, shade)
 	}
-	if c.H >= 9 {
-		c.print(1, 3, fmt.Sprintf(" feels %s  wind %s %.0f %s ", s.temp(s.Cond.Feels), dir, speed, unit), dim, false, shade)
+	if c.H >= 10 {
+		c.print(1, 4, fmt.Sprintf(" feels %s  wind %s %.0f %s ", s.temp(s.Cond.Feels), dir, speed, unit), dim, false, shade)
 	}
-	if c.H >= 11 && c.W >= 44 {
-		s.drawSparkline(c, shade)
-	}
+	s.drawStrip(c, shade)
 }
 
-// drawSparkline shows the temperature over the 24 hours from When.
-func (s *Scene) drawSparkline(c *Canvas, shade float64) {
-	var temps [24]float64
+// drawStrip shows the hours from When: precipitation as equalizer bars over a
+// line of temperature. It uses the space left of the desk.
+func (s *Scene) drawStrip(c *Canvas, shade float64) {
+	hours := 24
+	if !roomFits(c) {
+		return
+	}
+	free := c.W - roomW*roomScale(c) - 1
+	if free < hours {
+		hours = 12
+	}
+	if free < hours {
+		return
+	}
+	temps := make([]float64, hours)
 	lo, hi := math.Inf(1), math.Inf(-1)
-	for i := range temps {
-		temps[i] = s.Forecast.At(s.When.Add(time.Duration(i) * time.Hour)).Temp
-		lo, hi = min(lo, temps[i]), max(hi, temps[i])
+	bottom := c.H - 1
+	for i := range hours {
+		h := s.Forecast.At(s.When.Add(time.Duration(i) * time.Hour))
+		if i == 0 {
+			h = s.Cond
+		}
+		temps[i] = h.Temp
+		lo, hi = min(lo, h.Temp), max(hi, h.Temp)
+
+		// 16 levels over two cells; 8 mm an hour fills them.
+		level := math.Sqrt(clamp(h.Amount/8, 0, 1)) * 16
+		if level > 0 {
+			level = max(level, 2)
+			if !s.Calm {
+				kick := math.Exp(-3 * math.Mod(s.Clock*beat+hash(uint32(i), 5, 0)*0.3, 1))
+				level -= 1.5 * (1 - kick)
+			}
+		}
+		col := hex(0x2f8bea).mix(hex(0x8adfff), h.Chance)
+		if skyFor(h.Code).Precip == Snow {
+			col = white
+		}
+		n := int(math.Ceil(level))
+		c.print(1+i, bottom-2, block(n-8), col, false, shade+0.2)
+		if n == 0 {
+			c.print(1+i, bottom-1, "▁", hex(0x3a4660), false, shade+0.2)
+		} else {
+			c.print(1+i, bottom-1, block(n), col, false, shade+0.2)
+		}
 	}
-	y := c.H - 1
-	x := c.print(1, y, " 24h "+s.temp(lo)+" ", dim, false, shade)
-	for _, t := range temps {
-		k := (t - lo) / max(hi-lo, 1)
-		bar := []rune("▁▂▃▄▅▆▇█")[int(k*7.99)]
-		x = c.print(x, y, string(bar), hex(0x6fb7ff).mix(hex(0xffa24d), k), false, shade)
+	for i, t := range temps {
+		c.print(1+i, bottom, "▀", tempColor(t), false, 1)
 	}
-	c.print(x, y, " "+s.temp(hi)+" ", dim, false, shade)
+	label := fmt.Sprintf("%dh %s to %s", hours, s.degrees(lo), s.degrees(hi))
+	c.print(1, bottom-3, fmt.Sprintf("%-*s", hours, label), dim, false, shade+0.2)
 }
+
+// block is a bar n eighths of a cell high.
+func block(n int) string { return string([]rune(" ▁▂▃▄▅▆▇█")[max(0, min(8, n))]) }

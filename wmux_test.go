@@ -142,11 +142,151 @@ func TestTinyTerminalDoesNotPanic(t *testing.T) {
 		f, err := m.src.Forecast(p)
 		m.receive(forecastMsg{p.key(), f, err}, time.Now())
 	}
-	m.help = true
 	for w := range 20 {
 		for h := range 12 {
+			m.help = !m.help
 			m.w, m.h = w, h
 			m.View()
 		}
+	}
+	// Either side of each size tier, alone in the window and with a map.
+	m.root = m.root.leaves()[0]
+	m.focus = m.root
+	rain, err := m.src.RainMap(m.root.Place)
+	m.Update(rainMapMsg{m.root.Place.key(), rain, err})
+	for _, size := range [][2]int{{43, 13}, {44, 13}, {49, 13}, {61, 14}, {99, 31}, {100, 30}, {100, 31}, {240, 80}} {
+		m.w, m.h = size[0], size[1]
+		m.View()
+	}
+}
+
+func TestOutlook(t *testing.T) {
+	start := time.Unix(1_700_000_000, 0)
+	from := start.Add(24 * time.Hour)
+	for _, tc := range []struct {
+		name  string
+		edit  func(h []Conditions) // index 24 is the present
+		level Level
+		want  string
+	}{
+		{"nothing", func(h []Conditions) {}, Calm, "steady for 12h"},
+		{"rain starts", func(h []Conditions) { h[27].Code = 61 }, Change, "rain in 3h"},
+		{"rain stops", func(h []Conditions) { h[24].Code, h[25].Code = 63, 63 }, Calm, "rain stops in 2h"},
+		{"rain stops, then a freeze", func(h []Conditions) { h[24].Code, h[29].Temp, h[5].Temp = 63, 0, 0 }, Change, "freezing in 5h"},
+		{"rain turns to snow", func(h []Conditions) {
+			for i := 24; i < len(h); i++ {
+				h[i].Code = 63
+			}
+			h[28].Code = 73
+		}, Change, "turning to snow in 4h"},
+		{"later storm beats sooner rain", func(h []Conditions) { h[26].Code, h[30].Code = 61, 95 }, Severe, "thunderstorm in 6h"},
+		{"gusts", func(h []Conditions) { h[29].Gust = severeGust }, Severe, "damaging wind in 5h"},
+		{"beyond the window", func(h []Conditions) { h[37].Code = 95 }, Calm, "steady for 12h"},
+		{"freeze", func(h []Conditions) { h[28].Temp, h[4].Temp = 0, 0 }, Change, "freezing in 4h"},
+		{"freeze tomorrow morning", func(h []Conditions) { h[42].Temp = -1 }, Change, "freezing in 18h"},
+		{"colder than yesterday", func(h []Conditions) { h[30].Temp = 10 - coldSnap }, Change, "much colder in 6h"},
+		{"colder than yesterday but warming", func(h []Conditions) {
+			h[24].Temp, h[30].Temp, h[6].Temp = 6, 10, 19
+		}, Calm, "steady for 12h"},
+		{"as cold as every night", func(h []Conditions) { h[6].Temp, h[30].Temp = 1, 1 }, Calm, "steady for 12h"},
+	} {
+		h := make([]Conditions, 60)
+		for i := range h {
+			h[i].Temp = 10
+		}
+		tc.edit(h)
+		got := outlook(&Forecast{Start: start, Hourly: h}, h[24], from)
+		if got.Level != tc.level || got.Headline != tc.want {
+			t.Errorf("%s: got %d %q, want %d %q", tc.name, got.Level, got.Headline, tc.level, tc.want)
+		}
+	}
+}
+
+func TestDaysFollowTheCityCalendar(t *testing.T) {
+	// 20:00 UTC on the 1st is already 05:00 on the 2nd in Tokyo.
+	start := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
+	f := Forecast{Start: start, Zone: time.FixedZone("JST", 9*3600), Hourly: make([]Conditions, 72)}
+	for i := range f.Hourly {
+		f.Hourly[i].Temp = float64(i)
+	}
+	days := f.days(start.Add(20*time.Hour), 2)
+	if len(days) != 2 || days[0].Date.Day() != 2 || days[0].Lo != 15 || days[0].Hi != 38 || days[1].Lo != 39 {
+		t.Fatalf("days = %+v", days)
+	}
+}
+
+func TestRainMapSampling(t *testing.T) {
+	west, east := make([]Fall, mapGrid*mapGrid), make([]Fall, mapGrid*mapGrid)
+	west[0].Rain, east[mapGrid-1].Rain = 8, 4 // southwest corner, then southeast
+	start := time.Unix(1_700_000_000, 0)
+	m := RainMap{Start: start, Hours: [][]Fall{west, east}}
+	for _, tc := range []struct {
+		after time.Duration
+		u, v  float64
+		want  float64
+	}{
+		{0, 0, 0, 8},
+		{0, 0.05, 0, 4}, // halfway to the next point
+		{0, 0, 1, 0},
+		{30 * time.Minute, 0, 0, 4},
+		{5 * time.Hour, 1, 0, 4},
+	} {
+		if got := m.at(start.Add(tc.after), tc.u, tc.v).Rain; math.Abs(got-tc.want) > 1e-9 {
+			t.Errorf("at(%v, %v, %v) = %v, want %v", tc.after, tc.u, tc.v, got, tc.want)
+		}
+	}
+}
+
+func TestMapPointsStayOnTheGlobe(t *testing.T) {
+	for _, p := range []Place{{Name: "Fiji", Lat: -17.7, Lon: 179.5}, {Name: "Alert", Lat: 89, Lon: -62}} {
+		lats, lons := mapPoints(p)
+		for i := range lats {
+			if math.Abs(lats[i]) > 90 || math.Abs(lons[i]) > 180 {
+				t.Fatalf("%s: point %v, %v", p.Name, lats[i], lons[i])
+			}
+		}
+	}
+}
+
+func TestKeysArrivingTogetherAllCount(t *testing.T) {
+	m := newModel(demoSource{})
+	m.root = tile(defaultPlaces[:1], true)
+	m.focus = m.root
+	m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("}}]")})
+	if m.offset != 13*time.Hour {
+		t.Fatalf("offset = %v, want 13h", m.offset)
+	}
+}
+
+func TestPrecipitationTypesOnMap(t *testing.T) {
+	for code, want := range map[int]Fall{
+		63: {Rain: 2},
+		73: {Snow: 2},
+		67: {Ice: 2},
+		95: {Rain: 2, Storm: 1},
+	} {
+		if got := fallFor(code, 2); got != want {
+			t.Errorf("code %d: got %+v, want %+v", code, got, want)
+		}
+	}
+}
+
+// Five maps in a minute exhaust the free limit and block forecasts too.
+func TestMapRequestsAreRateLimited(t *testing.T) {
+	m := newModel(demoSource{})
+	m.root = tile(append(defaultPlaces, demoPlaces[0]), true)
+	m.zoomed = true
+	m.w, m.h = 120, 40
+	now := time.Now()
+	for _, n := range m.root.leaves() {
+		m.focus = n
+		m.fetchDue(now)
+	}
+	if len(m.maps) != mapsPerMinute {
+		t.Fatalf("%d maps requested at once, want %d", len(m.maps), mapsPerMinute)
+	}
+	m.fetchDue(now.Add(time.Minute))
+	if len(m.maps) != mapsPerMinute+1 {
+		t.Fatal("last map was not requested a minute later")
 	}
 }

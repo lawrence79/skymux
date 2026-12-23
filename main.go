@@ -15,7 +15,7 @@ import (
 func main() {
 	demo := flag.Bool("demo", false, "use made-up weather and no network")
 	units := flag.String("units", defaultUnits(), "f or c")
-	calm := flag.Bool("calm", false, "disable lightning flashes")
+	calm := flag.Bool("calm", false, "disable lightning flashes and the screen pulse")
 	snapshot := flag.String("snapshot", "", "print one frame at `WxH` and exit")
 	flag.Usage = func() {
 		fmt.Fprintf(os.Stderr, "usage: wmux [flags] [city ...]\n\nWith no cities, wmux restores the last session.\n\n")
@@ -84,6 +84,10 @@ func run(demo bool, units string, calm bool, snapshot string, cities []string) e
 			m.receive(forecastMsg{n.Place.key(), f, err}, time.Now())
 		}
 		m.w, m.h = w, h
+		if isLarge(m.area().W, m.area().H) && m.root.leaf() {
+			rain, err := src.RainMap(m.root.Place)
+			m.Update(rainMapMsg{m.root.Place.key(), rain, err})
+		}
 		fmt.Println(m.View())
 		return nil
 	}

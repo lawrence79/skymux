@@ -33,6 +33,9 @@ type Conditions struct {
 	Cloud         float64 // 0..1
 	Wind, WindDir float64 // km/h, degrees the wind blows from
 	Code          int     // WMO weather code
+	Gust          float64 // km/h
+	Amount        float64 // precipitation, mm in the hour
+	Chance        float64 // of precipitation, 0..1
 }
 
 type Forecast struct {
@@ -65,6 +68,7 @@ func (f *Forecast) At(t time.Time) Conditions {
 type Source interface {
 	Find(query string) (Place, error)
 	Forecast(Place) (*Forecast, error)
+	RainMap(Place) (*RainMap, error)
 }
 
 var defaultPlaces = []Place{
@@ -145,6 +149,8 @@ type meteoResponse struct {
 		Wind    float64 `json:"wind_speed_10m"`
 		WindDir float64 `json:"wind_direction_10m"`
 		Code    int     `json:"weather_code"`
+		Gust    float64 `json:"wind_gusts_10m"`
+		Amount  float64 `json:"precipitation"`
 	} `json:"current"`
 	Hourly struct {
 		Time    []int64   `json:"time"`
@@ -154,20 +160,23 @@ type meteoResponse struct {
 		Wind    []float64 `json:"wind_speed_10m"`
 		WindDir []float64 `json:"wind_direction_10m"`
 		Code    []int     `json:"weather_code"`
+		Gust    []float64 `json:"wind_gusts_10m"`
+		Amount  []float64 `json:"precipitation"`
+		Chance  []float64 `json:"precipitation_probability"`
 	} `json:"hourly"`
 }
 
 func (openMeteo) Forecast(p Place) (*Forecast, error) {
-	const fields = "temperature_2m,apparent_temperature,cloud_cover,wind_speed_10m,wind_direction_10m,weather_code"
+	const fields = "temperature_2m,apparent_temperature,cloud_cover,wind_speed_10m,wind_direction_10m,weather_code,wind_gusts_10m,precipitation"
 	q := url.Values{
 		"latitude":      {fmt.Sprintf("%.4f", p.Lat)},
 		"longitude":     {fmt.Sprintf("%.4f", p.Lon)},
 		"current":       {fields},
-		"hourly":        {fields},
+		"hourly":        {fields + ",precipitation_probability"},
 		"timezone":      {"auto"},
 		"timeformat":    {"unixtime"},
 		"past_days":     {"1"},
-		"forecast_days": {"5"},
+		"forecast_days": {"9"},
 	}
 	var r meteoResponse
 	if err := getJSON("https://api.open-meteo.com/v1/forecast", q, &r); err != nil {
@@ -179,17 +188,22 @@ func (openMeteo) Forecast(p Place) (*Forecast, error) {
 func (r *meteoResponse) forecast() (*Forecast, error) {
 	h, n := r.Hourly, len(r.Hourly.Time)
 	if n == 0 || len(h.Temp) != n || len(h.Feels) != n || len(h.Cloud) != n ||
-		len(h.Wind) != n || len(h.WindDir) != n || len(h.Code) != n {
+		len(h.Wind) != n || len(h.WindDir) != n || len(h.Code) != n ||
+		len(h.Gust) != n || len(h.Amount) != n || len(h.Chance) != n {
 		return nil, errors.New("incomplete forecast from weather service")
 	}
 	c := r.Current
 	f := &Forecast{
-		Now:   Conditions{c.Temp, c.Feels, c.Cloud / 100, c.Wind, c.WindDir, c.Code},
+		Now:   Conditions{Temp: c.Temp, Feels: c.Feels, Cloud: c.Cloud / 100, Wind: c.Wind, WindDir: c.WindDir, Code: c.Code, Gust: c.Gust, Amount: c.Amount},
 		Start: time.Unix(h.Time[0], 0),
 		Zone:  time.FixedZone(r.Timezone, r.Offset),
 	}
 	for i := range n {
-		f.Hourly = append(f.Hourly, Conditions{h.Temp[i], h.Feels[i], h.Cloud[i] / 100, h.Wind[i], h.WindDir[i], h.Code[i]})
+		f.Hourly = append(f.Hourly, Conditions{
+			Temp: h.Temp[i], Feels: h.Feels[i], Cloud: h.Cloud[i] / 100,
+			Wind: h.Wind[i], WindDir: h.WindDir[i], Code: h.Code[i],
+			Gust: h.Gust[i], Amount: h.Amount[i], Chance: h.Chance[i] / 100,
+		})
 	}
 	return f, nil
 }
@@ -290,8 +304,15 @@ func (demoSource) Forecast(p Place) (*Forecast, error) {
 		Start: time.Now().Truncate(time.Hour).Add(-24 * time.Hour),
 		Zone:  time.FixedZone("demo", int(math.Round(p.Lon/15))*3600),
 	}
-	for i := range 120 {
+	for i := range 240 {
 		c := base
+		if code == 45 && i >= 28 && i < 36 { // rain on the way
+			c.Code = 63
+		}
+		if sky := skyFor(c.Code); sky.Precip != Dry {
+			c.Chance = 0.8
+			c.Amount = 7 * sky.Intensity * fbm(float64(i)*0.4, 0, p.seed())
+		}
 		hour := f.Start.Add(time.Duration(i) * time.Hour).In(f.Zone).Hour()
 		c.Temp += 4 * math.Sin(float64(hour-9)/24*2*math.Pi)
 		f.Hourly = append(f.Hourly, c)

@@ -12,10 +12,14 @@ import (
 const (
 	frameTime    = time.Second / 12
 	refreshEvery = 15 * time.Minute
-	retryEvery   = time.Minute
-	minOffset    = -24 * time.Hour
-	maxOffset    = 72 * time.Hour
-	lapseRate    = 2 * time.Hour // forecast time per second of time-lapse
+	// A map counts as 121 calls, one per point. The free limits are 600 calls a
+	// minute and 10,000 a day, shared with forecasts.
+	mapEvery      = 30 * time.Minute
+	mapsPerMinute = 4
+	retryEvery    = time.Minute
+	minOffset     = -24 * time.Hour
+	maxOffset     = 72 * time.Hour
+	lapseRate     = 2 * time.Hour // forecast time per second of time-lapse
 )
 
 type (
@@ -25,6 +29,11 @@ type (
 		f   *Forecast
 		err error
 	}
+	rainMapMsg struct {
+		key string
+		m   *RainMap
+		err error
+	}
 	placeMsg struct {
 		id    int
 		place Place
@@ -32,11 +41,38 @@ type (
 	}
 )
 
-type weather struct {
-	forecast *Forecast
-	err      error
-	loading  bool
-	next     time.Time // when to fetch again
+// fetched is the latest value from the network and the state of refreshing it.
+type fetched[T any] struct {
+	val     *T
+	err     error
+	loading bool
+	next    time.Time // when to fetch again
+}
+
+func entry[T any](m map[string]*fetched[T], key string) *fetched[T] {
+	if m[key] == nil {
+		m[key] = &fetched[T]{}
+	}
+	return m[key]
+}
+
+// begin reports whether a request is due, and if so marks it started.
+func (f *fetched[T]) begin(now time.Time) bool {
+	if f.loading || now.Before(f.next) {
+		return false
+	}
+	f.loading = true
+	return true
+}
+
+// finish records a result. After an error the last good value stays.
+func (f *fetched[T]) finish(val *T, err error, now time.Time, keep time.Duration) {
+	f.loading, f.err = false, err
+	if err != nil {
+		f.next = now.Add(retryEvery)
+		return
+	}
+	f.val, f.next = val, now.Add(keep)
 }
 
 type promptKind int
@@ -56,7 +92,9 @@ type model struct {
 	savePath string // empty for sessions that are not kept
 
 	w, h    int
-	weather map[string]*weather
+	weather map[string]*fetched[Forecast]
+	maps    map[string]*fetched[RainMap]
+	mapLog  [mapsPerMinute]time.Time // latest map requests, oldest first
 	started time.Time
 	last    time.Time
 
@@ -74,7 +112,7 @@ type model struct {
 
 func newModel(src Source) *model {
 	now := time.Now()
-	return &model{src: src, weather: map[string]*weather{}, started: now, last: now}
+	return &model{src: src, weather: map[string]*fetched[Forecast]{}, maps: map[string]*fetched[RainMap]{}, started: now, last: now}
 }
 
 func tick() tea.Cmd {
@@ -83,41 +121,35 @@ func tick() tea.Cmd {
 
 func (m *model) Init() tea.Cmd { return tea.Batch(tick(), m.fetchDue(time.Now())) }
 
-// fetchDue starts a request for every visible place whose data is missing or
-// stale.
+// fetchDue starts a request for every place whose data is missing or stale,
+// and for the rain map if the focused pane is large enough to show one.
 func (m *model) fetchDue(now time.Time) tea.Cmd {
 	var cmds []tea.Cmd
 	for _, n := range m.root.leaves() {
 		p := n.Place
-		wx := m.weather[p.key()]
-		if wx == nil {
-			wx = &weather{}
-			m.weather[p.key()] = wx
+		if entry(m.weather, p.key()).begin(now) {
+			cmds = append(cmds, func() tea.Msg {
+				f, err := m.src.Forecast(p)
+				return forecastMsg{p.key(), f, err}
+			})
 		}
-		if wx.loading || now.Before(wx.next) {
-			continue
+	}
+	if r := m.rects(nil)[m.focus]; isLarge(r.W, r.H) && now.Sub(m.mapLog[0]) >= time.Minute {
+		p := m.focus.Place
+		if entry(m.maps, p.key()).begin(now) {
+			copy(m.mapLog[:], m.mapLog[1:])
+			m.mapLog[mapsPerMinute-1] = now
+			cmds = append(cmds, func() tea.Msg {
+				rain, err := m.src.RainMap(p)
+				return rainMapMsg{p.key(), rain, err}
+			})
 		}
-		wx.loading = true
-		cmds = append(cmds, func() tea.Msg {
-			f, err := m.src.Forecast(p)
-			return forecastMsg{p.key(), f, err}
-		})
 	}
 	return tea.Batch(cmds...)
 }
 
 func (m *model) receive(msg forecastMsg, now time.Time) {
-	wx := m.weather[msg.key]
-	if wx == nil {
-		wx = &weather{}
-		m.weather[msg.key] = wx
-	}
-	wx.loading, wx.err = false, msg.err
-	if msg.err != nil {
-		wx.next = now.Add(retryEvery) // keep showing the last good forecast
-		return
-	}
-	wx.forecast, wx.next = msg.f, now.Add(refreshEvery)
+	entry(m.weather, msg.key).finish(msg.f, msg.err, now, refreshEvery)
 }
 
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -136,6 +168,8 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.Batch(tick(), m.fetchDue(now))
 	case forecastMsg:
 		m.receive(msg, time.Now())
+	case rainMapMsg:
+		entry(m.maps, msg.key).finish(msg.m, msg.err, time.Now(), mapEvery)
 	case placeMsg:
 		m.place(msg)
 	case tea.KeyMsg:
@@ -146,7 +180,16 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.prompt != promptNone {
 			return m, m.promptKey(msg)
 		}
-		return m, m.key(msg.String())
+		if msg.Type != tea.KeyRunes {
+			return m, m.key(msg.String())
+		}
+		// Keys pressed in quick succession arrive together. Stop at one that
+		// opens a prompt, so that the rest are not taken as commands.
+		for _, r := range msg.Runes {
+			if cmd := m.key(string(r)); cmd != nil || m.prompt != promptNone {
+				return m, cmd
+			}
+		}
 	}
 	return m, nil
 }
@@ -208,9 +251,9 @@ func (m *model) key(k string) tea.Cmd {
 		m.fahrenheit = !m.fahrenheit
 	case "c":
 		m.calm = !m.calm
-		m.notice = "lightning on"
+		m.notice = "lightning and pulse on"
 		if m.calm {
-			m.notice = "lightning off"
+			m.notice = "lightning and pulse off"
 		}
 	case "r":
 		for _, wx := range m.weather {
@@ -356,7 +399,7 @@ func (m *model) View() string {
 
 func (m *model) drawPane(p Place, r Rect, now time.Time) *Canvas {
 	wx := m.weather[p.key()]
-	if wx == nil || wx.forecast == nil {
+	if wx == nil || wx.val == nil {
 		c := newCanvas(r.W, r.H)
 		for i := range c.px {
 			c.px[i] = hex(0x10131c)
@@ -370,18 +413,39 @@ func (m *model) drawPane(p Place, r Rect, now time.Time) *Canvas {
 		return c
 	}
 	s := Scene{
-		Place: p, Forecast: wx.forecast, Cond: wx.forecast.Now,
+		Place: p, Forecast: wx.val, Cond: wx.val.Now,
 		When: now.Add(m.offset), Clock: now.Sub(m.started).Seconds(),
 		Fahrenheit: m.fahrenheit, Calm: m.calm,
 	}
 	if m.offset != 0 {
-		s.Cond = wx.forecast.At(s.When)
+		s.Cond = wx.val.At(s.When)
 	}
-	c := s.draw(r.W, r.H)
-	if wx.err != nil && r.W > 10 {
-		c.print(r.W-8, 0, " stale ", hex(0xffb454), false, 0.5)
+	c := newCanvas(r.W, r.H)
+	sceneW := r.W
+	if isLarge(r.W, r.H) {
+		sceneW -= panelW
+		rain, status := m.rainFor(p)
+		c.blit(s.drawPanel(r.H, rain, status), sceneW, 0)
+	}
+	c.blit(s.draw(sceneW, r.H), 0, 0)
+	if wx.err != nil && sceneW > 10 {
+		c.print(sceneW-8, 0, " stale ", hex(0xffb454), false, 0.5)
 	}
 	return c
+}
+
+// rainFor returns the map for p, or a reason there is none.
+func (m *model) rainFor(p Place) (*RainMap, string) {
+	f := m.maps[p.key()]
+	switch {
+	case f == nil && p == m.focus.Place:
+		return nil, "map queued, up to a minute..."
+	case f == nil:
+		return nil, "focus this pane to load the map"
+	case f.val == nil && f.err != nil:
+		return nil, "no map: " + f.err.Error()
+	}
+	return f.val, "loading the map..."
 }
 
 func (m *model) drawBorders(c *Canvas, border map[[2]int]bool, f Rect) {
@@ -397,7 +461,7 @@ func (m *model) drawBorders(c *Canvas, border map[[2]int]bool, f Rect) {
 		}
 		col := hex(0x4a5266)
 		if x >= f.X-1 && x <= f.X+f.W && y >= f.Y-1 && y <= f.Y+f.H {
-			col = hex(0x6ee787)
+			col = hex(0x5cc8ff)
 		}
 		c.fillCell(x, y, hex(0x0b0d14))
 		c.print(x, y, string(glyphs[mask]), col, false, 0)
@@ -405,7 +469,7 @@ func (m *model) drawBorders(c *Canvas, border map[[2]int]bool, f Rect) {
 }
 
 func (m *model) drawStatus(c *Canvas, now time.Time) {
-	bg, ink := hex(0x2f9e55), hex(0x06140b)
+	bg, ink := hex(0x0b57ad), white
 	y := m.h - 1
 	for x := range m.w {
 		c.fillCell(x, y, bg)
@@ -474,7 +538,7 @@ func (m *model) drawHelp(c *Canvas) {
 		"0         return to now",
 		"",
 		"u         switch units",
-		"c         lightning on / off",
+		"c         lightning and pulse on / off",
 		"r         refresh",
 		"q         quit",
 	}
