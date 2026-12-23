@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"hash/fnv"
+	"io"
 	"math"
 	"net/http"
 	"net/url"
@@ -80,6 +81,9 @@ var defaultPlaces = []Place{
 
 type openMeteo struct{}
 
+// maxResponse is well above the largest real reply, a rain map of about 1 MB.
+const maxResponse = 8 << 20
+
 var httpClient = &http.Client{Timeout: 10 * time.Second}
 
 func getJSON(base string, q url.Values, out any) error {
@@ -95,7 +99,7 @@ func getJSON(base string, q url.Values, out any) error {
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("weather service returned %s", resp.Status)
 	}
-	return json.NewDecoder(resp.Body).Decode(out)
+	return json.NewDecoder(io.LimitReader(resp.Body, maxResponse)).Decode(out)
 }
 
 type geoResult struct {

@@ -101,3 +101,8 @@ directory (`~/Library/Application Support` on macOS).
 | `canvas.go` | Half-block pixel canvas and ANSI output |
 | `astro.go` | Sun and moon positions |
 | `weather.go` | Open-Meteo client and demo data |
+
+## License
+
+[MIT](LICENSE). The weather data and map outlines have their own terms; see
+[Data](#data).

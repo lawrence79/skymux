@@ -2,7 +2,10 @@ package main
 
 import (
 	"math"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -288,5 +291,16 @@ func TestMapRequestsAreRateLimited(t *testing.T) {
 	m.fetchDue(now.Add(time.Minute))
 	if len(m.maps) != mapsPerMinute+1 {
 		t.Fatal("last map was not requested a minute later")
+	}
+}
+
+func TestOversizedResponseIsRejected(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Write([]byte(`"` + strings.Repeat("a", maxResponse) + `"`))
+	}))
+	defer srv.Close()
+	var out string
+	if err := getJSON(srv.URL, nil, &out); err == nil {
+		t.Fatalf("accepted a reply of %d bytes", len(out))
 	}
 }
