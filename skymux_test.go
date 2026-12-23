@@ -96,7 +96,7 @@ func TestSplitCloseAndRestoreSession(t *testing.T) {
 	m := newModel(demoSource{})
 	m.root = tile(defaultPlaces[:1], true)
 	m.focus = m.root
-	m.savePath = filepath.Join(t.TempDir(), "wmux", "session.json")
+	m.savePath = filepath.Join(t.TempDir(), "skymux", "session.json")
 	m.w, m.h = 100, 30
 
 	press := func(k tea.KeyMsg) {

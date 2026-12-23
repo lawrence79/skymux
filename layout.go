@@ -138,7 +138,7 @@ func sessionPath() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(dir, "wmux", "session.json"), nil
+	return filepath.Join(dir, "skymux", "session.json"), nil
 }
 
 // loadSession returns nil when no session has been saved yet.

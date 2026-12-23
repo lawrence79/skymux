@@ -17,16 +17,6 @@ var (
 		"dddddddddddddddddddd############....",
 		"DDDDDDDDDDDDDDDDDDDD############....",
 	}
-	roomChair = []string{
-		".....MS.............................",
-		".....MS...................o##.......",
-		".....MS...................o##.......",
-		".....MS...BB..............o##.......",
-		"....MM....WW..............o##.......",
-		"...MMMM...BB.kkkk.........o##.......",
-		"dddddddddddddddddddd......o##.......",
-		"DDDDDDDDDDDDDDDDDDDD..o######.......",
-	}
 	roomHeads = [][]string{
 		{ // hood up
 			".......................o###.........",
@@ -134,21 +124,13 @@ func (s *Scene) drawRoom(c *Canvas, level Level, seed uint32) {
 		'W': hex(0xeef6ff).mix(light, 0.15),
 	}
 	head := roomHeads[int(hash(seed, 1, 99)*float64(len(roomHeads)))]
-	desk := roomDesk
-	away := false
-	if hour := s.When.In(s.Forecast.Zone).Hour(); hour >= 6 && hour < 12 {
-		desk, away = roomChair, true
-	}
 	for y := range roomH * scale {
 		row := y / scale
 		line := ""
 		if row < len(head) {
 			line = head[row]
-			if away {
-				line = line[:8] // monitor only
-			}
 		} else {
-			line = desk[row-len(head)]
+			line = roomDesk[row-len(head)]
 		}
 		for x := range len(line) * scale {
 			if col, ok := tones[line[x/scale]]; ok {
